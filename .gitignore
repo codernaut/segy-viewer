@@ -1,0 +1,21 @@
+# Maven build output
+/target/
+
+# VS Code workspace files
+/.vscode/
+
+# IntelliJ IDEA
+/.idea/
+*.iml
+*.ipr
+*.iws
+/out/
+
+# Eclipse
+/.project
+/.classpath
+/.settings/
+/bin/
+
+# MacOS filesystem metadata
+.DS_Store
