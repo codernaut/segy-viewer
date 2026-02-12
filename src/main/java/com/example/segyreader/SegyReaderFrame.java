@@ -4,7 +4,6 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.concurrent.ExecutionException;
 
 import javax.swing.JButton;
@@ -14,10 +13,15 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.JTabbedPane;
 import javax.swing.JProgressBar;
 import javax.swing.SwingWorker;
 import javax.swing.UIManager;
 import javax.swing.UnsupportedLookAndFeelException;
+
+import javafx.application.Platform;
+import javafx.embed.swing.JFXPanel;
+import javafx.scene.Scene;
 
 public final class SegyReaderFrame extends JFrame {
     private final SegyFileReader reader;
@@ -26,6 +30,9 @@ public final class SegyReaderFrame extends JFrame {
     private final JLabel statusLabel;
     private final JProgressBar progressBar;
     private final JFileChooser fileChooser;
+    private final JTabbedPane tabbedPane;
+    private final JFXPanel viewerPanel;
+    private SegySliceViewer sliceViewer;
 
     public SegyReaderFrame(SegyFileReader reader) {
         super("SEG-Y Metadata Viewer");
@@ -42,6 +49,11 @@ public final class SegyReaderFrame extends JFrame {
         progressBar.setVisible(false);
         fileChooser = new JFileChooser();
         fileChooser.setFileFilter(new SegyFileFilter());
+        viewerPanel = new JFXPanel();
+        initializeViewer();
+        tabbedPane = new JTabbedPane();
+        tabbedPane.addTab("Report", new JScrollPane(outputArea));
+        tabbedPane.addTab("Viewer", viewerPanel);
 
         openButton.addActionListener(event -> onOpenFile());
 
@@ -49,10 +61,27 @@ public final class SegyReaderFrame extends JFrame {
         controls.add(openButton);
 
         add(controls, BorderLayout.NORTH);
-        add(new JScrollPane(outputArea), BorderLayout.CENTER);
+        add(tabbedPane, BorderLayout.CENTER);
         add(buildStatusPanel(), BorderLayout.SOUTH);
 
         pack();
+    }
+
+    private void initializeViewer() {
+        Platform.runLater(() -> {
+            sliceViewer = new SegySliceViewer();
+            viewerPanel.setScene(new Scene(sliceViewer));
+        });
+    }
+
+    @Override
+    public void dispose() {
+        Platform.runLater(() -> {
+            if (sliceViewer != null) {
+                sliceViewer.dispose();
+            }
+        });
+        super.dispose();
     }
 
     private JPanel buildStatusPanel() {
@@ -86,27 +115,42 @@ public final class SegyReaderFrame extends JFrame {
         openButton.setEnabled(false);
         progressBar.setIndeterminate(true);
         progressBar.setVisible(true);
+        Platform.runLater(() -> {
+            if (sliceViewer != null) {
+                sliceViewer.setVolume(null);
+                sliceViewer.resetView();
+            }
+        });
 
         new AnalysisWorker(path).execute();
     }
 
-    private final class AnalysisWorker extends SwingWorker<String, Void> {
+    private final class AnalysisWorker extends SwingWorker<SegyAnalysis, Void> {
         private final Path path;
+        private Path absolutePath;
         private AnalysisWorker(Path path) {
             this.path = path;
         }
 
         @Override
-        protected String doInBackground() throws Exception {
-            Path absolute = Paths.get(path.toString()).toAbsolutePath();
-            SegyStatistics statistics = reader.analyze(absolute);
-            return SegyStatisticsFormatter.format(absolute, statistics);
+        protected SegyAnalysis doInBackground() throws Exception {
+            absolutePath = path.toAbsolutePath();
+            return reader.analyze(absolutePath, true);
         }
 
         @Override
         protected void done() {
             try {
-                outputArea.setText(get());
+                SegyAnalysis analysis = get();
+                SegyStatistics statistics = analysis.statistics();
+                Path reportPath = absolutePath != null ? absolutePath : path.toAbsolutePath();
+                outputArea.setText(SegyStatisticsFormatter.format(reportPath, statistics));
+                SegyVolume volume = analysis.volume();
+                Platform.runLater(() -> {
+                    if (sliceViewer != null) {
+                        sliceViewer.setVolume(volume);
+                    }
+                });
                 statusLabel.setText("Loaded " + path + ".");
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
@@ -115,6 +159,11 @@ public final class SegyReaderFrame extends JFrame {
                 Throwable cause = ex.getCause();
                 outputArea.setText("Failed to analyze: " + (cause != null ? cause.getMessage() : ex.getMessage()));
                 statusLabel.setText("Could not read file.");
+                Platform.runLater(() -> {
+                    if (sliceViewer != null) {
+                        sliceViewer.setVolume(null);
+                    }
+                });
             } finally {
                 openButton.setEnabled(true);
                 progressBar.setVisible(false);

@@ -8,6 +8,7 @@ Desktop and command-line utility for inspecting 2D and 3D SEG-Y volumes. The too
 - Computes coordinate bounds and increments with respect to the SEG-Y coordinate scalar.
 - Detects vertical coverage (start, end, sample interval) in seconds and milliseconds.
 - Highlights coordinate measurement units and any CRS/EPSG hints found in the textual header.
+- JavaFX viewer streams inline, crossline, and time slices on demand with zoom, pan, and cached re-rendering for large volumes.
 
 ## Prerequisites
 - Java 17 or newer.
@@ -26,7 +27,11 @@ Creates both the standard runnable jar and `target/segyreader-1.0.0-SNAPSHOT-all
 java -jar target/segyreader-1.0.0-SNAPSHOT.jar
 ```
 Launches a Swing UI where you can browse to a SEG-Y file and view the report directly in the application.
-The status bar shows progress while trace headers are scanned.
+The status bar shows progress while traces are indexed. Use the tabs to switch between the textual report and the interactive slice viewer.
+In the viewer you can:
+- Select inline, crossline, or time slices via the toolbar sliders.
+- Zoom with the mouse wheel and pan by dragging.
+- Revisit recent slices instantly thanks to an in-memory cache.
 
 ### Command Line
 ```bash
@@ -43,10 +48,10 @@ Vertical unit: seconds
 Trace value units: pascals
 CRS hint: C01 CRS: EPSG:26912
 
-Inline: 1000 to 1499 (Δ 1)
-Crossline: 2000 to 2499 (Δ 1)
-X bounds: 612345.000 to 618345.000 meters (Δ 12.500)
-Y bounds: 4412345.000 to 4418845.000 meters (Δ 25.000)
+Inline: 1000 to 1499 (step 1)
+Crossline: 2000 to 2499 (step 1)
+X bounds: 612345.000 to 618345.000 meters (step 12.500)
+Y bounds: 4412345.000 to 4418845.000 meters (step 25.000)
 Z range (s): 0.000 to 3.000
 Z range (ms): 0.000 to 3000.000
 Sample interval: 2.000 ms
@@ -63,3 +68,4 @@ Unit tests synthesize a minimal SEG-Y file to exercise the parser end-to-end.
 - Inline/crossline statistics are omitted when the fields are missing or constant zero.
 - Coordinate increments are derived from sequential traces; irregular ordering may reduce accuracy for increment estimation.
 - VS Code users can launch or debug via `.vscode/launch.json` (UI or CLI modes).
+- Maven builds target Windows JavaFX binaries by default (`javafx.platform=win`). Set that property to `linux` or `mac` before packaging on those platforms.
