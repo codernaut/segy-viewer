@@ -10,17 +10,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalLong;
 import java.util.Set;
-import java.util.TreeSet;
 
 public final class SegyFileReader {
     private static final int TEXTUAL_HEADER_BYTES = 3200;
@@ -47,14 +43,6 @@ public final class SegyFileReader {
     private static final Charset EBCDIC_CHARSET = Charset.forName("Cp037");
 
     public SegyStatistics analyze(Path path) throws IOException {
-        return analyze(path, false).statistics();
-    }
-
-    public SegyAnalysis analyzeWithVolume(Path path) throws IOException {
-        return analyze(path, true);
-    }
-
-    public SegyAnalysis analyze(Path path, boolean buildVolume) throws IOException {
         try (SeekableByteChannel channel = Files.newByteChannel(path, StandardOpenOption.READ)) {
             if (channel.size() < TEXTUAL_HEADER_BYTES + BINARY_HEADER_BYTES) {
                 throw new IOException("SEG-Y file is too small to contain mandatory headers");
@@ -82,7 +70,6 @@ public final class SegyFileReader {
             channel.position(traceDataOffset);
 
             StatsAccumulator stats = new StatsAccumulator(horizontalUnit, sampleFormatCode, textualHeader);
-            TraceDirectoryBuilder directoryBuilder = buildVolume ? new TraceDirectoryBuilder(bytesPerSample) : null;
 
             ByteBuffer traceHeader = ByteBuffer.allocate(TRACE_HEADER_BYTES).order(ByteOrder.BIG_ENDIAN);
             while (true) {
@@ -117,12 +104,6 @@ public final class SegyFileReader {
                 stats.recordTrace(inlineNumber, crosslineNumber, coordinateUnitsCode, traceValueUnitCode,
                         x, y, delayMilliseconds, sampleIntervalMicros, sampleCount);
 
-                if (directoryBuilder != null) {
-                    long dataOffset = channel.position();
-                    directoryBuilder.recordTrace(inlineNumber, crosslineNumber, dataOffset,
-                        sampleCount, delayMilliseconds, sampleIntervalMicros);
-                }
-
                 long bytesToSkip = Math.max(0L, (long) sampleCount * bytesPerSample);
                 if (!skipFully(channel, bytesToSkip)) {
                     stats.markTruncated();
@@ -130,12 +111,7 @@ public final class SegyFileReader {
                 }
             }
 
-            SegyStatistics statistics = stats.build();
-            SegyVolume volume = null;
-            if (directoryBuilder != null) {
-                volume = directoryBuilder.build(path, sampleFormatCode);
-            }
-            return new SegyAnalysis(statistics, volume);
+            return stats.build();
         }
     }
 
@@ -330,63 +306,6 @@ public final class SegyFileReader {
             case 8 -> "1-byte signed integer";
             default -> "format code " + code;
         };
-    }
-
-    private static final class TraceDirectoryBuilder {
-        private final int bytesPerSample;
-        private final Map<Integer, Map<Integer, SegyVolume.TraceEntry>> tracesByInline = new LinkedHashMap<>();
-        private final Map<Integer, Map<Integer, SegyVolume.TraceEntry>> tracesByCrossline = new LinkedHashMap<>();
-        private final TreeSet<Integer> inlineValues = new TreeSet<>();
-        private final TreeSet<Integer> crosslineValues = new TreeSet<>();
-        private int maxSampleCount;
-        private double defaultSampleIntervalSeconds = Double.NaN;
-        private double minDelaySeconds = Double.NaN;
-
-        private TraceDirectoryBuilder(int bytesPerSample) {
-            this.bytesPerSample = bytesPerSample;
-        }
-
-        private void recordTrace(int inline,
-                                 int crossline,
-                                 long dataOffset,
-                                 int sampleCount,
-                                 int delayMilliseconds,
-                                 int sampleIntervalMicros) {
-            double delaySeconds = delayMilliseconds / 1000.0d;
-            double sampleIntervalSeconds = sampleIntervalMicros > 0 ? sampleIntervalMicros / 1_000_000.0d : Double.NaN;
-            SegyVolume.TraceEntry entry = new SegyVolume.TraceEntry(inline, crossline, dataOffset, sampleCount,
-                    delaySeconds, sampleIntervalSeconds);
-            tracesByInline.computeIfAbsent(inline, key -> new LinkedHashMap<>()).put(crossline, entry);
-            tracesByCrossline.computeIfAbsent(crossline, key -> new LinkedHashMap<>()).put(inline, entry);
-            inlineValues.add(inline);
-            crosslineValues.add(crossline);
-            if (sampleCount > maxSampleCount) {
-                maxSampleCount = sampleCount;
-            }
-            if (!Double.isNaN(sampleIntervalSeconds) && sampleIntervalSeconds > 0) {
-                if (Double.isNaN(defaultSampleIntervalSeconds) || sampleIntervalSeconds < defaultSampleIntervalSeconds) {
-                    defaultSampleIntervalSeconds = sampleIntervalSeconds;
-                }
-            }
-            if (Double.isNaN(minDelaySeconds) || delaySeconds < minDelaySeconds) {
-                minDelaySeconds = delaySeconds;
-            }
-        }
-
-        private SegyVolume build(Path path, int sampleFormatCode) {
-            List<Integer> inlineList = new ArrayList<>(inlineValues);
-            List<Integer> crosslineList = new ArrayList<>(crosslineValues);
-            return SegyVolume.build(path,
-                    sampleFormatCode,
-                    bytesPerSample,
-                    tracesByInline,
-                    tracesByCrossline,
-                    inlineList,
-                    crosslineList,
-                    maxSampleCount,
-                    Double.isNaN(defaultSampleIntervalSeconds) ? Double.NaN : defaultSampleIntervalSeconds,
-                    Double.isNaN(minDelaySeconds) ? 0.0d : minDelaySeconds);
-        }
     }
 
     private static final class StatsAccumulator {
